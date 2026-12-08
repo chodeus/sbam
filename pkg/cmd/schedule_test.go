@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"testing"
 	"time"
 
@@ -470,6 +471,41 @@ func TestMakeBasePayloadSetsCommonFields(t *testing.T) {
 	assert.Nil(t, p.ForecastTodayWh)
 	assert.Nil(t, p.PwNetWh)
 	assert.Nil(t, p.ChargePct)
+}
+
+// The key of a plain {{ value_json.<key> }} template outside the optimizer must be in every state
+// payload: a missing key makes Home Assistant log a warning and keeps a numeric sensor's last value.
+func TestBaseStatePayloadCarriesEveryPlainTemplateKey(t *testing.T) {
+	body, err := json.Marshal(makeBasePayload("idle", "outside window", false, false, "windows"))
+	require.NoError(t, err)
+	var state map[string]any
+	require.NoError(t, json.Unmarshal(body, &state))
+
+	cfg := mqtt.Config{TopicPrefix: "sbam", HADiscoveryPrefix: "homeassistant"}
+	plain := regexp.MustCompile(`^\{\{ value_json\.(\w+) \}\}$`)
+	var checked []string
+	for _, entity := range mqtt.BuildDiscoveryWithDeviceID(cfg, "1.0.0", "sbam_test") {
+		var p struct {
+			StateTopic    string `json:"state_topic"`
+			ValueTemplate string `json:"value_template"`
+		}
+		require.NoError(t, json.Unmarshal(entity.Payload, &p))
+		m := plain.FindStringSubmatch(p.ValueTemplate)
+		if m == nil || p.StateTopic != "sbam/state" {
+			continue
+		}
+		checked = append(checked, m[1])
+		assert.Contains(t, state, m[1], "%s reads a key the payload leaves out", entity.Topic)
+	}
+
+	unset := []string{"active_window", "active_window_max_charge", "active_window_forecast_horizon",
+		"reserve_target_wh", "reserve_deficit_wh", "grid_charge_allowance_w"}
+	assert.Subset(t, checked, unset)
+	for _, key := range unset {
+		assert.Nil(t, state[key], key)
+	}
+	// The reserve_at_risk template defaults a missing key to false; a null would match neither payload.
+	assert.NotContains(t, state, "reserve_at_risk")
 }
 
 // ---------------------------------------------------------------------------

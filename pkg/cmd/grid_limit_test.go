@@ -516,7 +516,7 @@ func TestReserveTelemetryRepeatedInReserveWindow(t *testing.T) {
 	r.clearPause()
 	require.NoError(t, r.Tick(context.Background(), localAt("10:00")))
 	after := lastState(t, client)
-	assert.Nil(t, after.ReserveAtRisk, "outside the reserve window the sensors are not published")
+	assert.Nil(t, after.ReserveAtRisk, "outside the reserve window the sensors carry no values")
 	assert.Nil(t, r.reserve)
 }
 
