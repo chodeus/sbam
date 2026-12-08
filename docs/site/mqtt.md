@@ -92,6 +92,7 @@ Diagnostics expose extra scheduler and operating details. Several diagnostics us
 - **Paused State**: `paused_state` — mirrors `paused` as a sensor value.
 - **Paused**: `paused` — binary_sensor (`true`/`false`). Whether automatic scheduling is paused.
 - **Charge Window**: `charge_window_active` — binary_sensor (`true`/`false`). Whether the charge window is active.
+- **Active Window**, **Active Window Max Charge**, **Active Window Forecast Horizon**: `active_window`, `active_window_max_charge` (unit: W) and `active_window_forecast_horizon` — name (`legacy` with `start_hr`/`end_hr`), max charge and forecast horizon of the charge window in effect. `null` (unknown) outside every charge window and in optimize mode.
 - **Reserve Window**: `batt_reserve_window_active` — binary_sensor (`true`/`false`). Whether the battery reserve window is active.
 - **Last Update**: `last_update` — timestamp (`ts`). Time of the last published state update.
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -506,6 +507,67 @@ func TestBaseStatePayloadCarriesEveryPlainTemplateKey(t *testing.T) {
 	}
 	// The reserve_at_risk template defaults a missing key to false; a null would match neither payload.
 	assert.NotContains(t, state, "reserve_at_risk")
+}
+
+// Tick and command states published while a charge window is active carry the window's sensors;
+// outside every window they are null.
+func TestActiveWindowSensorsOnEveryStateInWindow(t *testing.T) {
+	r, _ := limitRunner(t, 0)
+	r.cfg.Windows[0].ForecastHorizon = "next_day"
+	client := newFakeClient()
+	r.client = client
+	r.cfg.MQTT.Enabled = true
+	oldStorage, oldPower, oldFronius := newStorage, newPower, newFronius
+	t.Cleanup(func() { newStorage, newPower, newFronius = oldStorage, oldPower, oldFronius })
+	newStorage = func() storageClient { return &fakeStorageClient{capacityToCharge: 3870, capacityMax: 5120, socPct: 24} }
+	newPower = func() powerClient { return &fakePowerClient{forecastWh: 12000, retrieved: true} }
+	fr := &trackingFroniusClient{decision: fronius.DecisionIdle, reason: "test"}
+	newFronius = func(fronius.SunSpecType) froniusClient { return fr }
+	t.Cleanup(r.stopLimitLoop)
+	ctx := context.Background()
+
+	lastStateMsg := func() mqtt.StatePayload {
+		t.Helper()
+		msgs := drainPublishes(client)
+		for i := len(msgs) - 1; i >= 0; i-- {
+			if strings.HasSuffix(msgs[i].topic, "/state") {
+				var p mqtt.StatePayload
+				require.NoError(t, json.Unmarshal(msgs[i].payload, &p))
+				return p
+			}
+		}
+		require.FailNow(t, "no state published")
+		return mqtt.StatePayload{}
+	}
+	assertNight := func(step string, p mqtt.StatePayload) {
+		t.Helper()
+		require.NotNil(t, p.ActiveWindow, step)
+		assert.Equal(t, "night", *p.ActiveWindow, step)
+		require.NotNil(t, p.ActiveWindowMaxCharge, step)
+		assert.Equal(t, 2500.0, *p.ActiveWindowMaxCharge, step)
+		require.NotNil(t, p.ActiveWindowForecastHorizon, step)
+		assert.Equal(t, "next_day", *p.ActiveWindowForecastHorizon, step)
+	}
+
+	require.NoError(t, r.Tick(ctx, localAt("03:00")))
+	assertNight("decision tick", lastStateMsg())
+
+	fr.err = errors.New("modbus timeout")
+	require.Error(t, r.Tick(ctx, localAt("03:10")))
+	assertNight("fronius failure", lastStateMsg())
+
+	r.setPause(nil)
+	require.NoError(t, r.Tick(ctx, localAt("03:30")))
+	assertNight("paused tick", lastStateMsg())
+
+	r.handleIntent(ctx, mqtt.Intent{Kind: mqtt.IntentResume})
+	assertNight("resume command", lastStateMsg())
+
+	require.NoError(t, r.Tick(ctx, localAt("10:00")))
+	outside := lastStateMsg()
+	assert.Nil(t, outside.ActiveWindow)
+	assert.Nil(t, outside.ActiveWindowMaxCharge)
+	assert.Nil(t, outside.ActiveWindowForecastHorizon)
 }
 
 // ---------------------------------------------------------------------------
